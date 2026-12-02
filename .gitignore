@@ -1,3 +1,18 @@
 .venv/
 __pycache__/
 *.pyc
+# Private account information
+users.json
+users_backup.json
+users - Copy.json
+user_emails.json
+user_email.jsons
+
+# Personal study task data
+tasks.json
+tasks_backup.json
+tasks_before_restore.json
+
+# Local backup files
+login_backup.py
+forget_passowrd.py

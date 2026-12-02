@@ -1,67 +1,69 @@
-
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, simpledialog
 import json
 import os
 import hashlib
 import subprocess
 import sys
-
-# ---------------- FILE SETTINGS ----------------
+import re
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 USER_FILE = os.path.join(BASE_DIR, "users.json")
+EMAIL_FILE = os.path.join(BASE_DIR, "user_emails.json")
 GUI_FILE = os.path.join(BASE_DIR, "gui.py")
 
 
-# ---------------- USER MANAGEMENT ----------------
+def load_json(filename):
+    if not os.path.exists(filename):
+        return {}
+
+    try:
+        with open(filename, "r") as file:
+            data = json.load(file)
+            return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        messagebox.showerror(
+            "File Error",
+            f"Could not read {os.path.basename(filename)}."
+        )
+        return {}
+
+
+def save_json(filename, data):
+    with open(filename, "w") as file:
+        json.dump(data, file, indent=4)
+
 
 def load_users():
-    if os.path.exists(USER_FILE):
-        try:
-            with open(USER_FILE, "r", encoding="utf-8") as file:
-                users = json.load(file)
-
-            return users if isinstance(users, dict) else {}
-
-        except (json.JSONDecodeError, OSError):
-            messagebox.showerror(
-                "File Error",
-                "Unable to read users.json."
-            )
-            return {}
-
-    return {}
+    return load_json(USER_FILE)
 
 
-def save_users(users):
-    try:
-        with open(USER_FILE, "w", encoding="utf-8") as file:
-            json.dump(users, file, indent=4)
-
-        return True
-
-    except OSError as error:
-        messagebox.showerror("Save Error", str(error))
-        return False
+def load_emails():
+    return load_json(EMAIL_FILE)
 
 
 def hash_password(password):
     return hashlib.sha256(password.encode()).hexdigest()
 
 
-# ---------------- REGISTER ----------------
+def valid_email(email):
+    pattern = r"^[\w.+-]+@[\w-]+\.[\w.-]+$"
+    return re.match(pattern, email) is not None
+
 
 def register():
     username = username_entry.get().strip()
+    email = email_entry.get().strip().lower()
     password = password_entry.get()
     confirm = confirm_entry.get()
 
-    if not username or not password or not confirm:
-        messagebox.showwarning(
-            "Missing Details",
-            "Please fill in all fields."
-        )
+    if not username or not email or not password or not confirm:
+        messagebox.showwarning("Missing Details", "Please fill in all fields.")
+        return
+
+    if not valid_email(email):
+        messagebox.showwarning("Invalid Email", "Enter a valid email address.")
         return
 
     if len(password) < 6:
@@ -72,35 +74,50 @@ def register():
         return
 
     if password != confirm:
-        messagebox.showerror(
-            "Error",
-            "Passwords do not match."
-        )
+        messagebox.showerror("Password Error", "Passwords do not match.")
         return
 
     users = load_users()
+    emails = load_emails()
 
     if username in users:
+        messagebox.showerror("Registration Error", "Username already exists.")
+        return
+
+    if email in emails.values():
         messagebox.showerror(
-            "Error",
-            "Username already exists."
+            "Registration Error",
+            "This email is already registered."
         )
         return
 
     users[username] = hash_password(password)
+    emails[username] = email
 
-    if save_users(users):
-        messagebox.showinfo(
-            "Success",
-            "Registration successful! Please log in."
-        )
+    try:
+        save_json(EMAIL_FILE, emails)
+        save_json(USER_FILE, users)
+    except OSError as error:
+        users.pop(username, None)
+        emails.pop(username, None)
 
-        username_entry.delete(0, tk.END)
-        password_entry.delete(0, tk.END)
-        confirm_entry.delete(0, tk.END)
+        try:
+            save_json(EMAIL_FILE, emails)
+            save_json(USER_FILE, users)
+        except OSError:
+            pass
 
+        messagebox.showerror("Save Error", str(error))
+        return
 
-# ---------------- LOGIN ----------------
+    messagebox.showinfo(
+        "Success",
+        "Registration successful! You can now log in."
+    )
+
+    password_entry.delete(0, tk.END)
+    confirm_entry.delete(0, tk.END)
+
 
 def login():
     username = username_entry.get().strip()
@@ -109,171 +126,118 @@ def login():
     if not username or not password:
         messagebox.showwarning(
             "Missing Details",
-            "Enter username and password."
+            "Enter your username and password."
         )
         return
 
     users = load_users()
 
     if username not in users:
-        messagebox.showerror(
-            "Login Failed",
-            "Invalid username or password."
-        )
+        messagebox.showerror("Login Failed", "Username not found.")
         return
 
     if users[username] != hash_password(password):
-        messagebox.showerror(
-            "Login Failed",
-            "Invalid username or password."
-        )
+        messagebox.showerror("Login Failed", "Incorrect password.")
         return
+
+    # Add a recovery email for existing accounts if one is missing.
+    emails = load_emails()
+
+    if username not in emails:
+        recovery_email = simpledialog.askstring(
+            "Recovery Email",
+            "Enter your recovery email address:",
+            parent=root
+        )
+
+        if recovery_email:
+            recovery_email = recovery_email.strip().lower()
+
+            if valid_email(recovery_email):
+                if recovery_email not in emails.values():
+                    emails[username] = recovery_email
+                    try:
+                        save_json(EMAIL_FILE, emails)
+                    except OSError as error:
+                        messagebox.showwarning(
+                            "Email Save Error",
+                            f"Your login is successful, but email could not be saved: {error}"
+                        )
+                else:
+                    messagebox.showwarning(
+                        "Email Already Used",
+                        "This email belongs to another account."
+                    )
+            else:
+                messagebox.showwarning(
+                    "Invalid Email",
+                    "Your recovery email was not saved."
+                )
 
     if not os.path.exists(GUI_FILE):
-        messagebox.showerror(
-            "File Not Found",
-            "gui.py was not found in the project folder."
-        )
+        messagebox.showerror("Error", "gui.py was not found.")
         return
 
-    messagebox.showinfo(
-        "Welcome",
-        "Login successful!"
-    )
-
-    # Hide Login window
     root.withdraw()
 
     try:
-        # Open Dashboard and wait until it closes
-        result = subprocess.run(
+        subprocess.run(
             [sys.executable, GUI_FILE],
             cwd=BASE_DIR
         )
-
-        if result.returncode != 0:
-            messagebox.showerror(
-                "Dashboard Error",
-                "The dashboard closed because of an error. "
-                "Please check the VS Code terminal."
-            )
-
     except Exception as error:
-        messagebox.showerror(
-            "Dashboard Error",
-            str(error)
-        )
-
+        messagebox.showerror("Dashboard Error", str(error))
     finally:
-        # Show Login window again after Dashboard closes
-        if root.winfo_exists():
-            root.deiconify()
-            password_entry.delete(0, tk.END)
+        root.deiconify()
+        password_entry.delete(0, tk.END)
 
 
 # ---------------- LOGIN WINDOW ----------------
 
 root = tk.Tk()
-
 root.title("Student Study Planner - Login")
-root.geometry("420x480")
-root.configure(bg="#F1F5F9")
+root.geometry("420x520")
 root.resizable(False, False)
 
-
-# ---------------- TITLE ----------------
-
-title = tk.Label(
+heading = tk.Label(
     root,
     text="STUDENT STUDY PLANNER",
-    font=("Arial", 18, "bold"),
-    bg="#F1F5F9",
-    fg="#1E3A8A"
+    font=("Arial", 17, "bold")
 )
-title.pack(pady=25)
+heading.pack(pady=20)
 
+tk.Label(root, text="Username", font=("Arial", 11)).pack()
+username_entry = tk.Entry(root, width=32, font=("Arial", 11))
+username_entry.pack(pady=7)
 
-# ---------------- USERNAME ----------------
+tk.Label(root, text="Email Address (for registration)", font=("Arial", 11)).pack()
+email_entry = tk.Entry(root, width=32, font=("Arial", 11))
+email_entry.pack(pady=7)
 
-tk.Label(
-    root,
-    text="Username",
-    font=("Arial", 11),
-    bg="#F1F5F9"
-).pack()
+tk.Label(root, text="Password", font=("Arial", 11)).pack()
+password_entry = tk.Entry(root, width=32, show="*", font=("Arial", 11))
+password_entry.pack(pady=7)
 
-username_entry = tk.Entry(
-    root,
-    font=("Arial", 12),
-    width=28
-)
-username_entry.pack(pady=8)
-
-
-# ---------------- PASSWORD ----------------
-
-tk.Label(
-    root,
-    text="Password",
-    font=("Arial", 11),
-    bg="#F1F5F9"
-).pack()
-
-password_entry = tk.Entry(
-    root,
-    font=("Arial", 12),
-    width=28,
-    show="*"
-)
-password_entry.pack(pady=8)
-
-
-# ---------------- CONFIRM PASSWORD ----------------
-
-tk.Label(
-    root,
-    text="Confirm Password (Registration)",
-    font=("Arial", 10),
-    bg="#F1F5F9"
-).pack()
-
-confirm_entry = tk.Entry(
-    root,
-    font=("Arial", 12),
-    width=28,
-    show="*"
-)
-confirm_entry.pack(pady=8)
-
-
-# ---------------- LOGIN BUTTON ----------------
+tk.Label(root, text="Confirm Password (for registration)", font=("Arial", 11)).pack()
+confirm_entry = tk.Entry(root, width=32, show="*", font=("Arial", 11))
+confirm_entry.pack(pady=7)
 
 tk.Button(
     root,
     text="LOGIN",
-    command=login,
-    font=("Arial", 11, "bold"),
-    bg="#2563EB",
-    fg="white",
     width=22,
-    cursor="hand2"
+    command=login,
+    bg="#2563EB",
+    fg="white"
 ).pack(pady=12)
-
-
-# ---------------- REGISTER BUTTON ----------------
 
 tk.Button(
     root,
     text="REGISTER",
-    command=register,
-    font=("Arial", 11, "bold"),
-    bg="#16A34A",
-    fg="white",
     width=22,
-    cursor="hand2"
+    command=register,
+    bg="#16A34A",
+    fg="white"
 ).pack(pady=5)
-
-
-# ---------------- START APPLICATION ----------------
 
 root.mainloop()
